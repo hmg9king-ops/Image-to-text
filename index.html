@@ -58,7 +58,7 @@
       <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="8" y="5" width="32" height="38" rx="5"/><path d="M16 16h16M16 23h16M16 30h10"/></svg>
       <strong>Your text will appear here</strong><span>Upload one or more images, choose a language, then press Extract text.</span>
     </div>
-    <div class="resultarea" id="resultarea"><textarea class="resulttext" id="output" placeholder="Recognized text appears here…" spellcheck="false"></textarea></div>
+    <div class="resultarea" id="resultarea"><textarea class="resulttext" id="output" placeholder="Recognized text appears here…" spellcheck="false" dir="auto"></textarea></div>
   </div>
 </section>
 </main>
@@ -70,88 +70,5 @@
 <div class="footnote">FrameText is an independent OCR tool. Recognition quality depends on image clarity and language.</div>
 </div>
 <div class="toast" id="toast" role="status">Copied to clipboard</div>
-<script>
-(() => {
-  const $ = id => document.getElementById(id);
-  const state = { files: [], busy: false, text: '' };
-  const maxFiles = 12, maxBytes = 15 * 1024 * 1024;
-  const formatSize = n => n < 1024*1024 ? (n/1024).toFixed(0)+' KB' : (n/1024/1024).toFixed(1)+' MB';
-  const showError = msg => { $('error').textContent = msg; $('error').style.display = 'block'; };
-  const clearError = () => { $('error').textContent = ''; $('error').style.display = 'none'; };
-  function renderFiles() {
-    $('filelist').innerHTML = '';
-    state.files.forEach((file, i) => {
-      const row = document.createElement('div'); row.className = 'fileitem';
-      const img = document.createElement('img'); img.className = 'thumb'; img.alt = ''; img.src = URL.createObjectURL(file);
-      const meta = document.createElement('div'); meta.className = 'filemeta';
-      const name = document.createElement('div'); name.className = 'filename'; name.textContent = file.name;
-      const size = document.createElement('div'); size.className = 'filesize'; size.textContent = formatSize(file.size);
-      meta.append(name,size);
-      const remove = document.createElement('button'); remove.className = 'remove'; remove.type='button'; remove.setAttribute('aria-label','Remove '+file.name); remove.textContent='×';
-      remove.addEventListener('click',()=>{state.files.splice(i,1);renderFiles();});
-      row.append(img,meta,remove); $('filelist').append(row);
-    });
-    $('run').disabled = state.files.length === 0 || state.busy;
-  }
-  function addFiles(list) {
-    clearError();
-    const incoming = Array.from(list || []);
-    const valid = incoming.filter(f => f.type.startsWith('image/'));
-    if (valid.length !== incoming.length) showError('Some files were skipped. Please select image files only.');
-    for (const file of valid) {
-      if (state.files.length >= maxFiles) { showError('You can process up to '+maxFiles+' images at a time.'); break; }
-      if (file.size > maxBytes) { showError(file.name+' is larger than 15 MB and was skipped.'); continue; }
-      if (!state.files.some(f => f.name === file.name && f.size === file.size && f.lastModified === file.lastModified)) state.files.push(file);
-    }
-    renderFiles();
-  }
-  $('browse').addEventListener('click',()=>$('files').click());
-  $('files').addEventListener('change',e=>{addFiles(e.target.files);e.target.value='';});
-  const drop=$('drop');
-  ['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
-  ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
-  drop.addEventListener('drop',e=>addFiles(e.dataTransfer.files));
-  document.addEventListener('paste',e=>{const imgs=Array.from(e.clipboardData?.items||[]).filter(x=>x.type.startsWith('image/')).map(x=>x.getAsFile()).filter(Boolean);if(imgs.length)addFiles(imgs.map((f,i)=>new File([f],'pasted-image-'+(Date.now()+i)+'.png',{type:f.type})));});
-  function setProgress(p,label){const n=Math.max(0,Math.min(100,Math.round(p)));$('bar').style.width=n+'%';$('percent').textContent=n+'%';if(label)$('statuslabel').textContent=label;}
-  async function extract() {
-    if(state.busy||!state.files.length)return;
-    if(!window.Tesseract){showError('OCR library could not load. Check your internet connection and refresh the page.');return;}
-    state.busy=true;clearError();renderFiles();$('status').style.display='block';$('run').textContent='Working…';
-    $('run').disabled=true; let worker=null; const results=[];
-    try {
-      const lang=$('language').value;
-      setProgress(2,'Loading recognition engine…');
-      worker=await Tesseract.createWorker(lang, Tesseract.OEM.LSTM_ONLY, { logger:m=>{
-        if(m.status==='loading tesseract core')setProgress(5,'Loading OCR engine…');
-        if(m.status==='loading language traineddata')setProgress(12,'Downloading language data…');
-        if(m.status==='initializing api')setProgress(28,'Preparing recognition…');
-        if(m.status==='recognizing text'){
-          const idx=state._current||0; const overall=((idx+m.progress)/state.files.length)*100;
-          setProgress(30+overall*.68,'Reading image '+(idx+1)+' of '+state.files.length+'…');
-        }
-      }});
-      for(let i=0;i<state.files.length;i++){
-        state._current=i;setProgress(30+(i/state.files.length)*68,'Reading image '+(i+1)+' of '+state.files.length+'…');
-        const result=await worker.recognize(state.files[i]);
-        const text=(result.data.text||'').trim();
-        results.push((state.files.length>1?'--- '+state.files[i].name+' ---\n':'')+(text||'[No readable text detected]'));
-      }
-      state.text=results.join('\n\n');
-      $('output').value=state.text;$('placeholder').style.display='none';$('resultarea').style.display='block';
-      $('copy').disabled=!state.text;$('download').disabled=!state.text;
-      setProgress(100,'Extraction complete');
-    } catch(err) {
-      console.error(err);showError('Text extraction failed. Try another image, check your connection, or choose a different language. Details: '+(err?.message||'Unknown error'));
-    } finally {
-      if(worker){try{await worker.terminate();}catch(e){console.warn(e);}}
-      state.busy=false;$('run').textContent='Extract text ↗';renderFiles();
-    }
-  }
-  $('run').addEventListener('click',extract);
-  $('output').addEventListener('input',e=>{state.text=e.target.value;$('copy').disabled=!state.text;$('download').disabled=!state.text;});
-  $('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('output').value);toast('Copied to clipboard');}catch(e){$('output').select();document.execCommand('copy');toast('Copied');}});
-  $('download').addEventListener('click',()=>{const blob=new Blob([$('output').value],{type:'text/plain;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='frametext-extracted.txt';a.click();URL.revokeObjectURL(url);});
-  let toastTimer;function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),1900);}
-})();
-</script>
+<script src="./app.js" defer></script>
 </body></html>

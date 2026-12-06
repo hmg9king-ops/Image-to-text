@@ -73,27 +73,38 @@
 <script>
 (() => {
   const $ = id => document.getElementById(id);
-  const state = { files: [], busy: false, text: '' };
+  const state = { files: [], busy: false, text: '', previewUrls: new Map() };
   const maxFiles = 12, maxBytes = 15 * 1024 * 1024;
   const formatSize = n => n < 1024*1024 ? (n/1024).toFixed(0)+' KB' : (n/1024/1024).toFixed(1)+' MB';
   const showError = msg => { $('error').textContent = msg; $('error').style.display = 'block'; };
   const clearError = () => { $('error').textContent = ''; $('error').style.display = 'none'; };
   function renderFiles() {
+    for (const url of state.previewUrls.values()) URL.revokeObjectURL(url);
+    state.previewUrls.clear();
     $('filelist').innerHTML = '';
     state.files.forEach((file, i) => {
       const row = document.createElement('div'); row.className = 'fileitem';
-      const img = document.createElement('img'); img.className = 'thumb'; img.alt = ''; img.src = URL.createObjectURL(file);
+      const img = document.createElement('img'); img.className = 'thumb'; img.alt = '';
+      const previewUrl = URL.createObjectURL(file);
+      state.previewUrls.set(file, previewUrl);
+      img.src = previewUrl;
       const meta = document.createElement('div'); meta.className = 'filemeta';
       const name = document.createElement('div'); name.className = 'filename'; name.textContent = file.name;
       const size = document.createElement('div'); size.className = 'filesize'; size.textContent = formatSize(file.size);
       meta.append(name,size);
       const remove = document.createElement('button'); remove.className = 'remove'; remove.type='button'; remove.setAttribute('aria-label','Remove '+file.name); remove.textContent='×';
-      remove.addEventListener('click',()=>{state.files.splice(i,1);renderFiles();});
+      remove.disabled = state.busy;
+      remove.addEventListener('click',()=>{if(state.busy)return;state.files.splice(i,1);renderFiles();});
       row.append(img,meta,remove); $('filelist').append(row);
     });
     $('run').disabled = state.files.length === 0 || state.busy;
+    $('browse').disabled = state.busy;
+    $('files').disabled = state.busy;
+    $('language').disabled = state.busy;
+    drop.setAttribute('aria-disabled', String(state.busy));
   }
   function addFiles(list) {
+    if (state.busy) return;
     clearError();
     const incoming = Array.from(list || []);
     const valid = incoming.filter(f => f.type.startsWith('image/'));
@@ -112,10 +123,11 @@
   ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
   drop.addEventListener('drop',e=>addFiles(e.dataTransfer.files));
   document.addEventListener('paste',e=>{const imgs=Array.from(e.clipboardData?.items||[]).filter(x=>x.type.startsWith('image/')).map(x=>x.getAsFile()).filter(Boolean);if(imgs.length)addFiles(imgs.map((f,i)=>new File([f],'pasted-image-'+(Date.now()+i)+'.png',{type:f.type})));});
-  function setProgress(p,label){const n=Math.max(0,Math.min(100,Math.round(p)));$('bar').style.width=n+'%';$('percent').textContent=n+'%';if(label)$('statuslabel').textContent=label;}
+  function setProgress(p,label){const value=Number(p);const n=Number.isFinite(value)?Math.max(0,Math.min(100,Math.round(value))):0;$('bar').style.width=n+'%';$('percent').textContent=n+'%';if(label)$('statuslabel').textContent=label;}
   async function extract() {
     if(state.busy||!state.files.length)return;
     if(!window.Tesseract){showError('OCR library could not load. Check your internet connection and refresh the page.');return;}
+    const filesToProcess = state.files.slice();
     state.busy=true;clearError();renderFiles();$('status').style.display='block';$('run').textContent='Working…';
     $('run').disabled=true; let worker=null; const results=[];
     try {
@@ -126,15 +138,15 @@
         if(m.status==='loading language traineddata')setProgress(12,'Downloading language data…');
         if(m.status==='initializing api')setProgress(28,'Preparing recognition…');
         if(m.status==='recognizing text'){
-          const idx=state._current||0; const overall=((idx+m.progress)/state.files.length)*100;
-          setProgress(30+overall*.68,'Reading image '+(idx+1)+' of '+state.files.length+'…');
+          const idx=state._current||0; const overall=((idx+m.progress)/filesToProcess.length)*100;
+          setProgress(30+overall*.68,'Reading image '+(idx+1)+' of '+filesToProcess.length+'…');
         }
       }});
-      for(let i=0;i<state.files.length;i++){
-        state._current=i;setProgress(30+(i/state.files.length)*68,'Reading image '+(i+1)+' of '+state.files.length+'…');
-        const result=await worker.recognize(state.files[i]);
+      for(let i=0;i<filesToProcess.length;i++){
+        state._current=i;setProgress(30+(i/filesToProcess.length)*68,'Reading image '+(i+1)+' of '+filesToProcess.length+'…');
+        const result=await worker.recognize(filesToProcess[i]);
         const text=(result.data.text||'').trim();
-        results.push((state.files.length>1?'--- '+state.files[i].name+' ---\n':'')+(text||'[No readable text detected]'));
+        results.push((filesToProcess.length>1?'--- '+filesToProcess[i].name+' ---\n':'')+(text||'[No readable text detected]'));
       }
       state.text=results.join('\n\n');
       $('output').value=state.text;$('placeholder').style.display='none';$('resultarea').style.display='block';
@@ -150,7 +162,8 @@
   $('run').addEventListener('click',extract);
   $('output').addEventListener('input',e=>{state.text=e.target.value;$('copy').disabled=!state.text;$('download').disabled=!state.text;});
   $('copy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('output').value);toast('Copied to clipboard');}catch(e){$('output').select();document.execCommand('copy');toast('Copied');}});
-  $('download').addEventListener('click',()=>{const blob=new Blob([$('output').value],{type:'text/plain;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='frametext-extracted.txt';a.click();URL.revokeObjectURL(url);});
+  $('download').addEventListener('click',()=>{const blob=new Blob([$('output').value],{type:'text/plain;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='frametext-extracted.txt';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+  window.addEventListener('pagehide',()=>{for(const url of state.previewUrls.values())URL.revokeObjectURL(url);state.previewUrls.clear();});
   let toastTimer;function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),1900);}
 })();
 </script>

@@ -139,7 +139,7 @@
         if(m.status==='initializing api')setProgress(28,'Preparing recognition…');
         if(m.status==='recognizing text'){
           const idx=state._current||0; const overall=((idx+m.progress)/filesToProcess.length)*100;
-          setProgress(30+overall*.68,'Reading image '+(idx+1)+' of '+state.files.length+'…');
+          setProgress(30+overall*.68,'Reading image '+(idx+1)+' of '+filesToProcess.length+'…');
         }
       }});
       for(let i=0;i<filesToProcess.length;i++){
